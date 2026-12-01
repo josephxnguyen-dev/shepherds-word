@@ -195,9 +195,10 @@ Respond ONLY with valid JSON.
     'gemini-3.8-pro'
   ])).filter(Boolean);
 
+  let discoveredLiveFallbacks = false;
   let lastError = null;
 
-  for (let i = 0; i < candidateModels.length; i++) {
+  for (let i = 0; i < candidateModels.length && i < 4; i++) {
     const model = candidateModels[i];
     const controller = new AbortController();
     const timerId = setTimeout(() => controller.abort(), 45000);
@@ -233,7 +234,51 @@ Respond ONLY with valid JSON.
         // Auto-heal if Google suggests a specific model
         const match = rawMsg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i);
         if (match && match[1] && !candidateModels.includes(match[1])) {
-          candidateModels.splice(i + 1, 0, match[1]); // insert suggested model next
+          candidateModels.splice(i + 1, 0, match[1]);
+        }
+
+        // On 503 (high demand), 429 (rate limit), or 404, discover live fallback models on user's key
+        if (!discoveredLiveFallbacks && (response.status === 503 || response.status === 429 || response.status === 404)) {
+          discoveredLiveFallbacks = true;
+          try {
+            const listCtrl = new AbortController();
+            const listTimer = setTimeout(() => listCtrl.abort(), 5000);
+            const listRes = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`,
+              { signal: listCtrl.signal }
+            );
+            clearTimeout(listTimer);
+            if (listRes.ok) {
+              const listData = await listRes.json();
+              const liveExtras = (listData.models || [])
+                .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+                .map((m) => m.name.replace(/^models\//, ''))
+                .filter((id) => {
+                  const l = id.toLowerCase();
+                  return (
+                    l.includes('gemini') &&
+                    !l.includes('embedding') &&
+                    !l.includes('tts') &&
+                    !l.includes('audio') &&
+                    !l.includes('image') &&
+                    !l.includes('live') &&
+                    !l.includes('1.5') &&
+                    !candidateModels.includes(id)
+                  );
+                });
+              // Prioritize lite/flash alternatives first
+              const sortedExtras = [
+                ...liveExtras.filter((id) => id.includes('lite')),
+                ...liveExtras.filter((id) => id.includes('flash') && !id.includes('lite')),
+                ...liveExtras.filter((id) => !id.includes('flash'))
+              ];
+              for (const extra of sortedExtras.slice(0, 2)) {
+                candidateModels.push(extra);
+              }
+            }
+          } catch {
+            // Ignore live discovery failure
+          }
         }
 
         lastError = new Error(rawMsg);

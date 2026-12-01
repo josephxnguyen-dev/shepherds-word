@@ -252,6 +252,58 @@ export default function ApiKeyModal({
       if (!pingRes.ok) {
         const pingErrData = await pingRes.json().catch(() => ({}));
         const rawErrMsg = pingErrData.error?.message || `HTTP ${pingRes.status}`;
+        const isTransientOverload =
+          pingRes.status === 503 ||
+          pingRes.status === 429 ||
+          /high demand|overloaded|temporarily unavailable|try again later|rate limit/i.test(rawErrMsg);
+
+        // If the model is temporarily overloaded (503/429), Step 1 ALREADY verified the key is 100% valid!
+        if (isTransientOverload) {
+          // Try one alternative discovered model quickly (e.g. lite or pro) if available
+          const altModel = validModels.find(
+            (id) => id !== chosenModel && (id.includes('lite') || id.includes('3.8') || id.includes('flash'))
+          );
+          if (altModel) {
+            setStatusStep(
+              isEnglish
+                ? `${chosenModel} busy, trying ${altModel}...`
+                : `${chosenModel} đang quá tải, đang thử ${altModel}...`
+            );
+            try {
+              const altRes = await testModelPing(altModel);
+              if (altRes.ok) {
+                setCurrentModel(altModel);
+                const isPredefined = GEMINI_MODELS.some((m) => m.id === altModel);
+                setIsCustomModel(!isPredefined);
+                if (!isPredefined) setCustomModelInput(altModel);
+                onSelectModel(altModel);
+                onSaveApiKey(trimmedKey);
+                setTestResult({
+                  success: true,
+                  message: isEnglish
+                    ? `API Key verified & saved! (${chosenModel} had high demand, so auto-switched to ${altModel}.)`
+                    : `Khóa API hợp lệ & đã lưu! (${chosenModel} đang cao điểm nên đã chuyển sang ${altModel}.)`
+                });
+                setTimeout(() => onClose(), 1800);
+                return;
+              }
+            } catch {
+              // Ignore fallback ping error and save anyway below
+            }
+          }
+
+          // Save the valid key anyway — don't block the user because of Google's temporary 503 spike!
+          setCurrentModel(chosenModel);
+          onSelectModel(chosenModel);
+          onSaveApiKey(trimmedKey);
+          setTestResult({
+            success: true,
+            message: isEnglish
+              ? `API Key verified & saved! Note: Google reports temporary high demand on ${chosenModel} right now. You can pick another live model below or start using the app in a moment.`
+              : `Khóa API hợp lệ & đã lưu! Lưu ý: Google báo ${chosenModel} đang quá tải tạm thời — bạn có thể chọn mô hình khác bên dưới hoặc thử lại sau ít phút.`
+          });
+          return;
+        }
 
         // Auto-heal if Google recommends a specific replacement model in error text
         const match = rawErrMsg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i);
@@ -265,7 +317,7 @@ export default function ApiKeyModal({
           );
           try {
             const retryRes = await testModelPing(suggestedModel);
-            if (retryRes.ok) {
+            if (retryRes.ok || retryRes.status === 503 || retryRes.status === 429) {
               chosenModel = suggestedModel;
               setCurrentModel(suggestedModel);
               setIsCustomModel(!GEMINI_MODELS.some((m) => m.id === suggestedModel));
@@ -276,11 +328,15 @@ export default function ApiKeyModal({
               onSaveApiKey(trimmedKey);
               setTestResult({
                 success: true,
-                message: isEnglish
-                  ? `Connected & upgraded automatically to ${suggestedModel}!`
-                  : `Kết nối thành công & tự động nâng cấp sang ${suggestedModel}!`
+                message: retryRes.ok
+                  ? (isEnglish
+                      ? `Connected & upgraded automatically to ${suggestedModel}!`
+                      : `Kết nối thành công & tự động nâng cấp sang ${suggestedModel}!`)
+                  : (isEnglish
+                      ? `API Key verified & upgraded to ${suggestedModel}! (Google reports temporary high demand — ready to use.)`
+                      : `Khóa API hợp lệ & đã nâng cấp sang ${suggestedModel}! (Google đang có lưu lượng cao tạm thời.)`)
               });
-              setTimeout(() => onClose(), 1500);
+              if (retryRes.ok) setTimeout(() => onClose(), 1500);
               return;
             }
           } catch (retryErr) {
