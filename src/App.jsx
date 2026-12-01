@@ -29,7 +29,7 @@ export default function App() {
   // Selected Gemini Model (defaults to latest gemini-3.8-flash)
   const [selectedModel, setSelectedModel] = useState(() => {
     const saved = localStorage.getItem('shepherd_gemini_model');
-    if (!saved || saved === 'gemini-1.5-flash' || saved === 'gemini-2.5-flash') {
+    if (!saved || saved === 'gemini-1.5-flash' || saved === 'gemini-2.5-flash' || saved === 'gemini-3.8-pro') {
       return 'gemini-3.8-flash';
     }
     return saved;

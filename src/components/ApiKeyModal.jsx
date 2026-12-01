@@ -14,38 +14,23 @@ import {
   RefreshCw
 } from 'lucide-react';
 
-export const GEMINI_MODELS = [
+// Fallback presets shown before live ListModels discovery runs
+export const DEFAULT_GEMINI_MODELS = [
   {
     id: 'gemini-3.8-flash',
     name: 'Gemini 3.8 Flash',
-    badge: 'Latest & Recommended',
-    badgeVi: 'Mới Nhất (Khuyên Dùng)',
-    descEn: 'Google’s latest generation model. Fastest, highest quality, and free tier on Google AI Studio.',
-    descVi: 'Mô hình thế hệ 3.8 mới nhất của Google. Tốc độ cao nhất, thần học sâu sắc và hỗ trợ miễn phí.'
-  },
-  {
-    id: 'gemini-3.8-pro',
-    name: 'Gemini 3.8 Pro',
-    badge: 'Pro Reasoning',
-    badgeVi: 'Chuyên Sâu 3.8',
-    descEn: 'Supreme theological reasoning, deep Greek/Hebrew exegesis, and expansive sermon illustrations.',
-    descVi: 'Khả năng suy luận thần học và giải kinh chuyên sâu nhất cho bục giảng.'
+    badge: 'Recommended',
+    badgeVi: 'Khuyên Dùng',
+    descEn: 'Google’s latest Flash model. Fast, high quality, and free tier on Google AI Studio.',
+    descVi: 'Mô hình Flash mới nhất của Google. Tốc độ cao, thần học chuẩn và hỗ trợ miễn phí.'
   },
   {
     id: 'gemini-2.5-flash',
     name: 'Gemini 2.5 Flash',
-    badge: 'Legacy 2.5',
-    badgeVi: 'Thế Hệ 2.5',
-    descEn: 'Prior generation model (may only be available to older account keys).',
-    descVi: 'Mô hình thế hệ 2.5 (dành cho các tài khoản cũ).'
-  },
-  {
-    id: 'gemini-2.5-pro',
-    name: 'Gemini 2.5 Pro',
-    badge: 'Legacy 2.5 Pro',
-    badgeVi: 'Thế Hệ 2.5 Pro',
-    descEn: 'Prior generation Pro model for existing accounts.',
-    descVi: 'Mô hình Pro thế hệ 2.5.'
+    badge: 'Standard',
+    badgeVi: 'Tiêu Chuẩn',
+    descEn: 'Available on existing Google AI Studio accounts.',
+    descVi: 'Khả dụng trên các tài khoản Google AI Studio hiện có.'
   }
 ];
 
@@ -60,15 +45,19 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   }
 }
 
-function filterValidTextModels(modelsArray = []) {
-  return modelsArray
+export function extractLiveGeminiModels(modelsArray = []) {
+  const filtered = modelsArray
     .filter((m) =>
       Array.isArray(m.supportedGenerationMethods) &&
       m.supportedGenerationMethods.includes('generateContent')
     )
-    .map((m) => m.name.replace(/^models\//, ''))
-    .filter((id) => {
-      const lower = id.toLowerCase();
+    .map((m) => ({
+      id: m.name.replace(/^models\//, ''),
+      name: m.displayName || m.name.replace(/^models\//, ''),
+      description: m.description || ''
+    }))
+    .filter((m) => {
+      const lower = m.id.toLowerCase();
       return (
         lower.includes('gemini') &&
         !lower.includes('embedding') &&
@@ -80,25 +69,35 @@ function filterValidTextModels(modelsArray = []) {
         !lower.includes('imagen') &&
         !lower.includes('robotics') &&
         !lower.includes('computer-use') &&
-        !lower.includes('aqa')
+        !lower.includes('aqa') &&
+        !lower.includes('1.0') &&
+        !lower.includes('1.5')
       );
     });
+
+  // Sort newest / flash models to the top
+  const scoreModel = (id) => {
+    const l = id.toLowerCase();
+    if (l === 'gemini-3.8-flash') return 100;
+    if (l.includes('3.8-flash')) return 95;
+    if (l.includes('3.8')) return 90;
+    if (l.includes('3.5') || l.includes('3.0')) return 80;
+    if (l.includes('2.5-flash') && !l.includes('lite')) return 70;
+    if (l.includes('2.5-pro')) return 65;
+    if (l.includes('flash-lite') || l.includes('lite')) return 60;
+    if (l.includes('flash')) return 50;
+    if (l.includes('pro')) return 40;
+    return 10;
+  };
+
+  return filtered.sort((a, b) => scoreModel(b.id) - scoreModel(a.id));
 }
 
-function pickBestModel(validIds, preferredModel) {
-  if (!validIds || validIds.length === 0) return preferredModel || 'gemini-3.8-flash';
-  if (preferredModel && validIds.includes(preferredModel)) return preferredModel;
-
-  // Ordered priority checks (never combine with || inside a single .find())
-  return (
-    validIds.find((id) => id === 'gemini-3.8-flash') ||
-    validIds.find((id) => id.includes('3.8-flash')) ||
-    validIds.find((id) => id.includes('3.8')) ||
-    validIds.find((id) => id.includes('3.5-flash') || id.includes('3.0-flash')) ||
-    validIds.find((id) => id.includes('flash') && !id.includes('1.5') && !id.includes('2.0')) ||
-    validIds.find((id) => id.includes('flash')) ||
-    validIds[0]
-  );
+function pickBestModel(liveModels, preferredModel) {
+  if (!liveModels || liveModels.length === 0) return preferredModel || 'gemini-3.8-flash';
+  const ids = liveModels.map((m) => m.id);
+  if (preferredModel && ids.includes(preferredModel)) return preferredModel;
+  return ids[0];
 }
 
 export default function ApiKeyModal({
@@ -117,34 +116,67 @@ export default function ApiKeyModal({
   const [isCustomModel, setIsCustomModel] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [statusStep, setStatusStep] = useState('');
-  const [testResult, setTestResult] = useState(null); // { success: boolean, message: string }
-  const [discoveredModels, setDiscoveredModels] = useState([]);
+  const [testResult, setTestResult] = useState(null);
+  const [liveModels, setLiveModels] = useState([]);
+
+  const loadLiveModels = async (keyToUse) => {
+    const trimmed = (keyToUse || '').trim();
+    if (!trimmed) return [];
+    setLoadingModels(true);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmed)}`;
+      const res = await fetchWithTimeout(url, { method: 'GET' }, 8000);
+      if (!res.ok) return [];
+      const data = await res.json();
+      const extracted = extractLiveGeminiModels(data.models || []);
+      setLiveModels(extracted);
+      return extracted;
+    } catch {
+      return [];
+    } finally {
+      setLoadingModels(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
       setInputKey(apiKey || '');
       setTestResult(null);
       setStatusStep('');
-      const initialModel = selectedModel || 'gemini-3.8-flash';
+      const initialModel =
+        selectedModel && selectedModel !== 'gemini-3.8-pro' && selectedModel !== 'gemini-1.5-flash'
+          ? selectedModel
+          : 'gemini-3.8-flash';
       setCurrentModel(initialModel);
-      const isPredefined = GEMINI_MODELS.some((m) => m.id === initialModel);
-      if (!isPredefined && initialModel) {
-        setIsCustomModel(true);
-        setCustomModelInput(initialModel);
-      } else {
-        setIsCustomModel(false);
+      setIsCustomModel(false);
+
+      // Automatically fetch real live models if key is already present
+      if (apiKey && apiKey.trim()) {
+        loadLiveModels(apiKey);
       }
     }
   }, [isOpen, apiKey, selectedModel]);
 
   if (!isOpen) return null;
 
+  const displayedModels =
+    liveModels.length > 0
+      ? liveModels.slice(0, 8).map((m, idx) => ({
+          id: m.id,
+          name: m.name,
+          badge: idx === 0 ? 'Recommended' : m.id.includes('pro') ? 'Pro' : m.id.includes('lite') ? 'Lite' : 'Live',
+          badgeVi: idx === 0 ? 'Khuyên Dùng' : m.id.includes('pro') ? 'Chuyên Sâu' : m.id.includes('lite') ? 'Nhẹ' : 'Khả Dụng',
+          descEn: m.description || `Live model available on your Google AI Studio key.`,
+          descVi: m.description || `Mô hình thực tế khả dụng trên khóa Google AI Studio của bạn.`
+        }))
+      : DEFAULT_GEMINI_MODELS;
+
   const getActiveChosenModel = () => {
     return isCustomModel ? (customModelInput.trim() || 'gemini-3.8-flash') : currentModel;
   };
 
-  // Direct save without network ping (instant fallback)
   const handleDirectSave = () => {
     const trimmedKey = inputKey.trim();
     if (!trimmedKey) {
@@ -179,12 +211,12 @@ export default function ApiKeyModal({
 
     setTesting(true);
     setTestResult(null);
-    setStatusStep(isEnglish ? 'Checking API key (1/2)...' : 'Đang xác thực khóa API (1/2)...');
+    setStatusStep(isEnglish ? 'Checking API key & models (1/2)...' : 'Đang xác thực khóa & danh sách mô hình (1/2)...');
 
     let chosenModel = getActiveChosenModel();
 
     try {
-      // Step 1: Validate key & list real available models via official /models endpoint (8s timeout)
+      // Step 1: Validate key & list REAL models via Google ListModels (8s timeout)
       const modelsUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmedKey)}`;
       const modelsRes = await fetchWithTimeout(modelsUrl, { method: 'GET' }, 8000);
 
@@ -197,15 +229,15 @@ export default function ApiKeyModal({
       }
 
       const modelsData = await modelsRes.json();
-      const validModels = filterValidTextModels(modelsData.models || []);
-      setDiscoveredModels(validModels);
+      const validModels = extractLiveGeminiModels(modelsData.models || []);
+      setLiveModels(validModels);
 
-      // If user didn't pick a custom model and chosenModel isn't in account's list, pick best match cleanly
-      if (!isCustomModel && validModels.length > 0 && !validModels.includes(chosenModel)) {
+      const validIds = validModels.map((m) => m.id);
+      if (!isCustomModel && validIds.length > 0 && !validIds.includes(chosenModel)) {
         chosenModel = pickBestModel(validModels, chosenModel);
       }
 
-      // Step 2: Fast model ping with strict 10-second timeout and small maxOutputTokens
+      // Step 2: Fast ping with strict 10-second timeout
       setStatusStep(
         isEnglish 
           ? `Testing ${chosenModel} (2/2)...` 
@@ -232,7 +264,6 @@ export default function ApiKeyModal({
       try {
         pingRes = await testModelPing(chosenModel);
       } catch (pingErr) {
-        // If only Step 2 timed out, Step 1 ALREADY verified the key is valid!
         if (pingErr.name === 'AbortError') {
           setCurrentModel(chosenModel);
           onSelectModel(chosenModel);
@@ -240,10 +271,10 @@ export default function ApiKeyModal({
           setTestResult({
             success: true,
             message: isEnglish
-              ? `API key verified & saved with ${chosenModel}! (Model response was slow during test ping, ready for use.)`
+              ? `API key verified & saved with ${chosenModel}! (Model response was slow during test ping, ready to use.)`
               : `Khóa API hợp lệ & đã lưu với ${chosenModel}! (Phản hồi thử nghiệm hơi chậm nhưng đã sẵn sàng sử dụng.)`
           });
-          setTimeout(() => onClose(), 1800);
+          setTimeout(() => onClose(), 1600);
           return;
         }
         throw pingErr;
@@ -257,12 +288,9 @@ export default function ApiKeyModal({
           pingRes.status === 429 ||
           /high demand|overloaded|temporarily unavailable|try again later|rate limit/i.test(rawErrMsg);
 
-        // If the model is temporarily overloaded (503/429), Step 1 ALREADY verified the key is 100% valid!
         if (isTransientOverload) {
-          // Try one alternative discovered model quickly (e.g. lite or pro) if available
-          const altModel = validModels.find(
-            (id) => id !== chosenModel && (id.includes('lite') || id.includes('3.8') || id.includes('flash'))
-          );
+          // Try one real alternative from Google's ListModels response
+          const altModel = validIds.find((id) => id !== chosenModel);
           if (altModel) {
             setStatusStep(
               isEnglish
@@ -273,41 +301,38 @@ export default function ApiKeyModal({
               const altRes = await testModelPing(altModel);
               if (altRes.ok) {
                 setCurrentModel(altModel);
-                const isPredefined = GEMINI_MODELS.some((m) => m.id === altModel);
-                setIsCustomModel(!isPredefined);
-                if (!isPredefined) setCustomModelInput(altModel);
+                setIsCustomModel(false);
                 onSelectModel(altModel);
                 onSaveApiKey(trimmedKey);
                 setTestResult({
                   success: true,
                   message: isEnglish
-                    ? `API Key verified & saved! (${chosenModel} had high demand, so auto-switched to ${altModel}.)`
-                    : `Khóa API hợp lệ & đã lưu! (${chosenModel} đang cao điểm nên đã chuyển sang ${altModel}.)`
+                    ? `API Key verified & saved! (${chosenModel} had high demand, switched to ${altModel}.)`
+                    : `Khóa API hợp lệ & đã lưu! (${chosenModel} đang cao điểm, đã chuyển sang ${altModel}.)`
                 });
-                setTimeout(() => onClose(), 1800);
+                setTimeout(() => onClose(), 1600);
                 return;
               }
             } catch {
-              // Ignore fallback ping error and save anyway below
+              // Save valid key below
             }
           }
 
-          // Save the valid key anyway — don't block the user because of Google's temporary 503 spike!
           setCurrentModel(chosenModel);
           onSelectModel(chosenModel);
           onSaveApiKey(trimmedKey);
           setTestResult({
             success: true,
             message: isEnglish
-              ? `API Key verified & saved! Note: Google reports temporary high demand on ${chosenModel} right now. You can pick another live model below or start using the app in a moment.`
-              : `Khóa API hợp lệ & đã lưu! Lưu ý: Google báo ${chosenModel} đang quá tải tạm thời — bạn có thể chọn mô hình khác bên dưới hoặc thử lại sau ít phút.`
+              ? `API Key verified & saved! Note: Google reports temporary high demand on ${chosenModel} right now. You can pick another live model listed above or retry shortly.`
+              : `Khóa API hợp lệ & đã lưu! Lưu ý: Google báo ${chosenModel} đang quá tải tạm thời — bạn có thể chọn mô hình khác phía trên hoặc thử lại sau ít phút.`
           });
           return;
         }
 
-        // Auto-heal if Google recommends a specific replacement model in error text
+        // Auto-heal if Google suggests a specific model in error message
         const match = rawErrMsg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i);
-        const suggestedModel = match?.[1] || (chosenModel !== 'gemini-3.8-flash' ? 'gemini-3.8-flash' : null);
+        const suggestedModel = match?.[1] || validIds.find((id) => id !== chosenModel);
 
         if (suggestedModel && suggestedModel !== chosenModel) {
           setStatusStep(
@@ -318,40 +343,25 @@ export default function ApiKeyModal({
           try {
             const retryRes = await testModelPing(suggestedModel);
             if (retryRes.ok || retryRes.status === 503 || retryRes.status === 429) {
-              chosenModel = suggestedModel;
               setCurrentModel(suggestedModel);
-              setIsCustomModel(!GEMINI_MODELS.some((m) => m.id === suggestedModel));
-              if (!GEMINI_MODELS.some((m) => m.id === suggestedModel)) {
-                setCustomModelInput(suggestedModel);
-              }
+              setIsCustomModel(false);
               onSelectModel(suggestedModel);
               onSaveApiKey(trimmedKey);
               setTestResult({
                 success: true,
                 message: retryRes.ok
                   ? (isEnglish
-                      ? `Connected & upgraded automatically to ${suggestedModel}!`
-                      : `Kết nối thành công & tự động nâng cấp sang ${suggestedModel}!`)
+                      ? `Connected & switched automatically to ${suggestedModel}!`
+                      : `Kết nối thành công & đã chuyển sang ${suggestedModel}!`)
                   : (isEnglish
-                      ? `API Key verified & upgraded to ${suggestedModel}! (Google reports temporary high demand — ready to use.)`
-                      : `Khóa API hợp lệ & đã nâng cấp sang ${suggestedModel}! (Google đang có lưu lượng cao tạm thời.)`)
+                      ? `API Key verified & saved with ${suggestedModel}! (Temporary high demand at Google.)`
+                      : `Khóa API hợp lệ & đã lưu với ${suggestedModel}!`)
               });
               if (retryRes.ok) setTimeout(() => onClose(), 1500);
               return;
             }
-          } catch (retryErr) {
-            if (retryErr.name === 'AbortError') {
-              onSelectModel(suggestedModel);
-              onSaveApiKey(trimmedKey);
-              setTestResult({
-                success: true,
-                message: isEnglish
-                  ? `API key verified & saved with ${suggestedModel}!`
-                  : `Khóa API hợp lệ & đã lưu với ${suggestedModel}!`
-              });
-              setTimeout(() => onClose(), 1500);
-              return;
-            }
+          } catch {
+            // Fall through to error
           }
         }
 
@@ -391,7 +401,7 @@ export default function ApiKeyModal({
 
   const handleClearKey = () => {
     setInputKey('');
-    setDiscoveredModels([]);
+    setLiveModels([]);
     onSaveApiKey('');
     setTestResult({ 
       success: true, 
@@ -415,8 +425,8 @@ export default function ApiKeyModal({
               </h2>
               <p className="text-xs text-amber-100">
                 {isEnglish 
-                  ? "Featuring Google's latest Gemini 3.8 Flash & 3.8 Pro" 
-                  : "Hỗ trợ các mô hình mới nhất Gemini 3.8 Flash & 3.8 Pro"}
+                  ? "Auto-discovers live models available on your Google AI Studio key" 
+                  : "Tự động nhận diện các mô hình thực tế khả dụng trên khóa Google của bạn"}
               </p>
             </div>
           </div>
@@ -439,8 +449,8 @@ export default function ApiKeyModal({
             </div>
             <p className="leading-relaxed">
               {isEnglish 
-                ? "Google has updated its latest models to Gemini 3.8 Flash. Enjoy the generous free tier up to 1,500 daily requests!"
-                : "Google đã nâng cấp mô hình mới nhất sang Gemini 3.8 Flash. Tận hưởng gói miễn phí lên tới 1.500 yêu cầu / ngày!"}
+                ? "Paste your Google AI Studio key and click 'Refresh Models' or 'Save & Activate' to automatically see every live Gemini model supported on your account."
+                : "Dán khóa Google AI Studio và bấm 'Tải Danh Sách Mô Hình' hoặc 'Lưu & Kích Hoạt' để tự động hiển thị đúng các mô hình Gemini khả dụng trên tài khoản của bạn."}
             </p>
             <a
               href="https://aistudio.google.com/app/apikey"
@@ -458,9 +468,22 @@ export default function ApiKeyModal({
             
             {/* API Key Input */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Google Gemini API Key
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Google Gemini API Key
+                </label>
+                {inputKey.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => loadLiveModels(inputKey)}
+                    disabled={loadingModels}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 hover:text-amber-900 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loadingModels ? 'animate-spin' : ''}`} />
+                    <span>{isEnglish ? "Refresh Live Models" : "Tải Mô Hình Thực Tế"}</span>
+                  </button>
+                )}
+              </div>
               <div className="relative">
                 <input
                   type={showKey ? 'text' : 'password'}
@@ -485,17 +508,21 @@ export default function ApiKeyModal({
               </p>
             </div>
 
-            {/* Model Selection Radios */}
+            {/* Model Selection Grid (Live from Google ListModels when loaded!) */}
             <div className="pt-1">
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2 flex items-center justify-between">
-                <span>{isEnglish ? "Select Gemini Model" : "Chọn Mô Hình Gemini"}</span>
+                <span>
+                  {liveModels.length > 0
+                    ? (isEnglish ? `Live Models on Your Key (${liveModels.length})` : `Mô Hình Thực Tế Trên Khóa (${liveModels.length})`)
+                    : (isEnglish ? "Select Gemini Model" : "Chọn Mô Hình Gemini")}
+                </span>
                 <span className="text-[11px] font-normal text-slate-500 lowercase">
-                  active: {isCustomModel ? (customModelInput || 'custom') : currentModel}
+                  active: {getActiveChosenModel()}
                 </span>
               </label>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {GEMINI_MODELS.map((m) => {
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                {displayedModels.map((m) => {
                   const isChecked = !isCustomModel && currentModel === m.id;
                   return (
                     <div
@@ -511,63 +538,52 @@ export default function ApiKeyModal({
                       }`}
                     >
                       <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-bold text-xs text-slate-900">{m.name}</span>
-                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span className="font-bold text-xs text-slate-900 truncate">{m.name}</span>
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
                             isChecked ? 'bg-amber-200 text-amber-950' : 'bg-slate-100 text-slate-600'
                           }`}>
                             {isEnglish ? m.badge : m.badgeVi}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 leading-snug">
+                        <p className="text-[11px] text-slate-600 leading-snug line-clamp-2">
                           {isEnglish ? m.descEn : m.descVi}
                         </p>
                       </div>
 
-                      <div className="mt-2 pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-                        <code>{m.id}</code>
-                        {isChecked && <CheckCircle2 className="w-3.5 h-3.5 text-amber-700" />}
+                      <div className="mt-2 pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                        <code className="truncate">{m.id}</code>
+                        {isChecked && <CheckCircle2 className="w-3.5 h-3.5 text-amber-700 shrink-0" />}
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Discovered Live Models from User's Account (shown after fetching /models) */}
-              {discoveredModels.length > 0 && (
-                <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
-                    <RefreshCw className="w-3 h-3 text-emerald-600" />
-                    <span>
-                      {isEnglish
-                        ? `Live Models Available on Your Key (${discoveredModels.length}):`
-                        : `Các Mô Hình Khả Dụng Trên Khóa Của Bạn (${discoveredModels.length}):`}
-                    </span>
+              {/* Extra Live Models Chips if account has more than 8 */}
+              {liveModels.length > 8 && (
+                <div className="mt-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
+                    {isEnglish ? "More models on your key:" : "Các mô hình khác trên khóa của bạn:"}
                   </div>
-                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                    {discoveredModels.map((modelId) => {
-                      const active = getActiveChosenModel() === modelId;
+                  <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                    {liveModels.slice(8).map((m) => {
+                      const active = getActiveChosenModel() === m.id;
                       return (
                         <button
-                          key={modelId}
+                          key={m.id}
                           type="button"
                           onClick={() => {
-                            const isPredefined = GEMINI_MODELS.some((m) => m.id === modelId);
-                            if (isPredefined) {
-                              setIsCustomModel(false);
-                              setCurrentModel(modelId);
-                            } else {
-                              setIsCustomModel(true);
-                              setCustomModelInput(modelId);
-                            }
+                            setIsCustomModel(false);
+                            setCurrentModel(m.id);
                           }}
-                          className={`text-[11px] font-mono px-2 py-0.5 rounded-md border cursor-pointer transition-all ${
+                          className={`text-[11px] font-mono px-2 py-0.5 rounded-md border cursor-pointer ${
                             active
                               ? 'bg-amber-700 text-white border-amber-700 font-bold'
                               : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400'
                           }`}
                         >
-                          {modelId}
+                          {m.id}
                         </button>
                       );
                     })}
@@ -585,7 +601,7 @@ export default function ApiKeyModal({
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xs font-bold text-slate-800">
-                      {isEnglish ? "Custom Model Name (Advanced)" : "Tên Mô Hình Tự Nhập (Nâng Cao)"}
+                      {isEnglish ? "Custom Model ID (Advanced)" : "Tên Mô Hình Tự Nhập (Nâng Cao)"}
                     </span>
                     <input
                       type="radio"
@@ -599,7 +615,7 @@ export default function ApiKeyModal({
                       type="text"
                       value={customModelInput}
                       onChange={(e) => setCustomModelInput(e.target.value)}
-                      placeholder="e.g. gemini-3.8-flash or gemini-3.8-pro"
+                      placeholder="e.g. gemini-3.8-flash"
                       className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                   )}

@@ -186,16 +186,16 @@ You must return a valid JSON object strictly adhering to this schema:
 Respond ONLY with valid JSON.
 `;
 
-  // Filter unique modern candidate models (respecting user's choice first, then 3.8-flash fallback)
-  const candidateModels = Array.from(new Set([
-    selectedModel && selectedModel !== 'gemini-1.5-flash'
+  // Start strictly with the user's selected model (never guess non-existent model IDs!)
+  const primaryModel =
+    selectedModel && selectedModel !== 'gemini-1.5-flash' && selectedModel !== 'gemini-3.8-pro'
       ? selectedModel
-      : 'gemini-3.8-flash',
-    'gemini-3.8-flash',
-    'gemini-3.8-pro'
-  ])).filter(Boolean);
+      : 'gemini-3.8-flash';
+
+  const candidateModels = [primaryModel];
 
   let discoveredLiveFallbacks = false;
+  let primaryError = null;
   let lastError = null;
 
   for (let i = 0; i < candidateModels.length && i < 4; i++) {
@@ -230,19 +230,21 @@ Respond ONLY with valid JSON.
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         const rawMsg = errorData.error?.message || `API error (${response.status}: ${response.statusText})`;
-        
-        // Auto-heal if Google suggests a specific model
+        if (i === 0) primaryError = new Error(rawMsg);
+        lastError = new Error(rawMsg);
+
+        // Auto-heal if Google suggests a specific model in the error message
         const match = rawMsg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i);
         if (match && match[1] && !candidateModels.includes(match[1])) {
           candidateModels.splice(i + 1, 0, match[1]);
         }
 
-        // On 503 (high demand), 429 (rate limit), or 404, discover live fallback models on user's key
-        if (!discoveredLiveFallbacks && (response.status === 503 || response.status === 429 || response.status === 404)) {
+        // Discover REAL live models from Google's ListModels API on 503/429/404/400
+        if (!discoveredLiveFallbacks && [400, 404, 429, 503].includes(response.status)) {
           discoveredLiveFallbacks = true;
           try {
             const listCtrl = new AbortController();
-            const listTimer = setTimeout(() => listCtrl.abort(), 5000);
+            const listTimer = setTimeout(() => listCtrl.abort(), 6000);
             const listRes = await fetch(
               `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`,
               { signal: listCtrl.signal }
@@ -262,15 +264,22 @@ Respond ONLY with valid JSON.
                     !l.includes('audio') &&
                     !l.includes('image') &&
                     !l.includes('live') &&
+                    !l.includes('veo') &&
+                    !l.includes('imagen') &&
+                    !l.includes('robotics') &&
+                    !l.includes('computer-use') &&
+                    !l.includes('aqa') &&
+                    !l.includes('1.0') &&
                     !l.includes('1.5') &&
                     !candidateModels.includes(id)
                   );
                 });
-              // Prioritize lite/flash alternatives first
+              // Prioritize newest 3.8 / flash / lite models from the real ListModels output
               const sortedExtras = [
-                ...liveExtras.filter((id) => id.includes('lite')),
-                ...liveExtras.filter((id) => id.includes('flash') && !id.includes('lite')),
-                ...liveExtras.filter((id) => !id.includes('flash'))
+                ...liveExtras.filter((id) => id.includes('3.8')),
+                ...liveExtras.filter((id) => id.includes('lite') && !id.includes('3.8')),
+                ...liveExtras.filter((id) => id.includes('flash') && !id.includes('lite') && !id.includes('3.8')),
+                ...liveExtras.filter((id) => !id.includes('flash') && !id.includes('lite') && !id.includes('3.8'))
               ];
               for (const extra of sortedExtras.slice(0, 2)) {
                 candidateModels.push(extra);
@@ -281,7 +290,12 @@ Respond ONLY with valid JSON.
           }
         }
 
-        lastError = new Error(rawMsg);
+        // If 503 high demand on primary and no other models found, wait 1.5s and retry primary once
+        if (response.status === 503 && i === 0 && candidateModels.length === 1) {
+          await new Promise((r) => setTimeout(r, 1500));
+          candidateModels.push(primaryModel);
+        }
+
         continue;
       }
 
@@ -303,6 +317,7 @@ Respond ONLY with valid JSON.
       return {
         id: `ai-${Date.now()}`,
         isAiGenerated: true,
+        usedModel: model,
         referenceVi: parsed.referenceVi || verseReference,
         referenceEn: parsed.referenceEn || verseReference,
         category: parsed.category || 'purpose',
@@ -317,13 +332,14 @@ Respond ONLY with valid JSON.
       };
     } catch (err) {
       clearTimeout(timerId);
-      if (err.name === 'AbortError') {
-        lastError = new Error(`Model ${model} timed out after 45 seconds. Try switching to gemini-3.8-flash.`);
-      } else {
-        lastError = err;
-      }
+      const handledErr =
+        err.name === 'AbortError'
+          ? new Error(`Model ${model} timed out after 45 seconds. Please try again or switch models.`)
+          : err;
+      if (i === 0 && !primaryError) primaryError = handledErr;
+      lastError = handledErr;
     }
   }
 
-  throw lastError || new Error('Không thể kết nối đến Gemini API. Vui lòng kiểm tra lại API Key và kết nối mạng.');
+  throw primaryError || lastError || new Error('Không thể kết nối đến Gemini API. Vui lòng kiểm tra lại API Key và kết nối mạng.');
 }
