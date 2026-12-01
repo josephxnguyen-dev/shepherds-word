@@ -13,7 +13,7 @@ import SavedNotesDrawer from './components/SavedNotesDrawer';
 import { CURATED_PASSAGES } from './data/curatedPassages';
 import { generateSermonStudy } from './services/geminiService';
 import { UI_STRINGS } from './data/translations';
-import { Sparkles, AlertCircle, CheckCircle, Heart } from 'lucide-react';
+import { Sparkles, AlertCircle, CheckCircle, Heart, Loader2 } from 'lucide-react';
 
 export default function App() {
   // Main language state: 'en' (English) | 'vi' (Vietnamese) | 'bilingual' (Dual)
@@ -58,6 +58,7 @@ export default function App() {
   });
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState(null);
   const [generationError, setGenerationError] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
 
@@ -176,6 +177,7 @@ export default function App() {
 
     setIsGenerating(true);
     setGenerationError(null);
+    setGenerationProgress({ verse: verseReference, model: selectedModel, charsReceived: 0, stage: 'connecting' });
 
     try {
       const generatedPassage = await generateSermonStudy({
@@ -184,22 +186,28 @@ export default function App() {
         audienceMode,
         lessonLength,
         customFocus: customNote,
-        selectedModel
+        selectedModel,
+        onProgress: (info) => {
+          setGenerationProgress({ verse: verseReference, ...info });
+        }
       });
+
+      const activeModelUsed = generatedPassage.usedModel || selectedModel;
 
       // Add to custom passages pool and select it
       setCustomPassages(prev => [generatedPassage, ...prev.filter(p => p.referenceVi !== generatedPassage.referenceVi)]);
       setSelectedPassageId(generatedPassage.id);
       showToast(
         isEnglish 
-          ? `Generated with ${selectedModel} for "${generatedPassage.referenceEn || verseReference}"!`
-          : `Đã soạn thành công với ${selectedModel} cho "${generatedPassage.referenceVi}"!`
+          ? `Generated with ${activeModelUsed} for "${generatedPassage.referenceEn || verseReference}"!`
+          : `Đã soạn thành công với ${activeModelUsed} cho "${generatedPassage.referenceVi}"!`
       );
     } catch (err) {
       console.error(err);
       setGenerationError(err.message || 'Error generating study. Please check your API key.');
     } finally {
       setIsGenerating(false);
+      setGenerationProgress(null);
     }
   };
 
@@ -250,6 +258,35 @@ export default function App() {
       {/* Main App Container */}
       <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1">
         
+        {/* Live Streaming Progress Banner */}
+        {isGenerating && generationProgress && (
+          <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl p-4 mb-6 shadow-xs animate-in fade-in">
+            <div className="flex items-center justify-between gap-3 text-sm mb-2">
+              <div className="flex items-center gap-2.5 font-semibold">
+                <Loader2 className="w-4 h-4 text-amber-700 animate-spin shrink-0" />
+                <span>
+                  {isEnglish
+                    ? `Preparing bilingual study for "${generationProgress.verse}" using ${generationProgress.model}...`
+                    : `Đang soạn bài giảng song ngữ cho "${generationProgress.verse}" với ${generationProgress.model}...`}
+                </span>
+              </div>
+              <span className="text-xs font-mono font-bold text-amber-800 shrink-0">
+                {generationProgress.charsReceived > 0
+                  ? `${generationProgress.charsReceived.toLocaleString()} ${isEnglish ? 'chars' : 'ký tự'}`
+                  : (isEnglish ? 'Connecting...' : 'Đang kết nối...')}
+              </span>
+            </div>
+            <div className="w-full h-2 bg-amber-200/70 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-amber-600 rounded-full transition-all duration-300"
+                style={{
+                  width: `${Math.min(95, Math.max(8, Math.round((generationProgress.charsReceived / 6500) * 100)))}%`
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Error Alert if AI generation failed */}
         {generationError && (
           <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl p-4 mb-6 flex items-start justify-between gap-3 text-sm animate-in fade-in">
