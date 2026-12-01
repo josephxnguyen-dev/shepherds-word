@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
   X, 
-  Key, 
   ExternalLink, 
   Check, 
   AlertCircle, 
@@ -11,7 +10,8 @@ import {
   ShieldCheck, 
   Loader2, 
   Cpu, 
-  CheckCircle2 
+  CheckCircle2,
+  RefreshCw
 } from 'lucide-react';
 
 export const GEMINI_MODELS = [
@@ -20,7 +20,7 @@ export const GEMINI_MODELS = [
     name: 'Gemini 3.8 Flash',
     badge: 'Latest & Recommended',
     badgeVi: 'Mới Nhất (Khuyên Dùng)',
-    descEn: 'Google’s latest generation model. Fastest, highest quality, and 100% free tier on Google AI Studio.',
+    descEn: 'Google’s latest generation model. Fastest, highest quality, and free tier on Google AI Studio.',
     descVi: 'Mô hình thế hệ 3.8 mới nhất của Google. Tốc độ cao nhất, thần học sâu sắc và hỗ trợ miễn phí.'
   },
   {
@@ -49,6 +49,58 @@ export const GEMINI_MODELS = [
   }
 ];
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timerId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    return response;
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
+function filterValidTextModels(modelsArray = []) {
+  return modelsArray
+    .filter((m) =>
+      Array.isArray(m.supportedGenerationMethods) &&
+      m.supportedGenerationMethods.includes('generateContent')
+    )
+    .map((m) => m.name.replace(/^models\//, ''))
+    .filter((id) => {
+      const lower = id.toLowerCase();
+      return (
+        lower.includes('gemini') &&
+        !lower.includes('embedding') &&
+        !lower.includes('tts') &&
+        !lower.includes('audio') &&
+        !lower.includes('image') &&
+        !lower.includes('live') &&
+        !lower.includes('veo') &&
+        !lower.includes('imagen') &&
+        !lower.includes('robotics') &&
+        !lower.includes('computer-use') &&
+        !lower.includes('aqa')
+      );
+    });
+}
+
+function pickBestModel(validIds, preferredModel) {
+  if (!validIds || validIds.length === 0) return preferredModel || 'gemini-3.8-flash';
+  if (preferredModel && validIds.includes(preferredModel)) return preferredModel;
+
+  // Ordered priority checks (never combine with || inside a single .find())
+  return (
+    validIds.find((id) => id === 'gemini-3.8-flash') ||
+    validIds.find((id) => id.includes('3.8-flash')) ||
+    validIds.find((id) => id.includes('3.8')) ||
+    validIds.find((id) => id.includes('3.5-flash') || id.includes('3.0-flash')) ||
+    validIds.find((id) => id.includes('flash') && !id.includes('1.5') && !id.includes('2.0')) ||
+    validIds.find((id) => id.includes('flash')) ||
+    validIds[0]
+  );
+}
+
 export default function ApiKeyModal({
   isOpen,
   onClose,
@@ -65,32 +117,59 @@ export default function ApiKeyModal({
   const [isCustomModel, setIsCustomModel] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [statusStep, setStatusStep] = useState('');
   const [testResult, setTestResult] = useState(null); // { success: boolean, message: string }
+  const [discoveredModels, setDiscoveredModels] = useState([]);
 
   useEffect(() => {
-    setInputKey(apiKey || '');
-  }, [apiKey]);
-
-  useEffect(() => {
-    // If the saved model was the obsolete 2.5 or 1.5, auto-upgrade to 3.8
-    if (!selectedModel || selectedModel === 'gemini-1.5-flash' || selectedModel === 'gemini-2.5-flash') {
-      setCurrentModel('gemini-3.8-flash');
-      if (onSelectModel) onSelectModel('gemini-3.8-flash');
-    } else {
-      setCurrentModel(selectedModel);
-      const isPredefined = GEMINI_MODELS.some(m => m.id === selectedModel);
-      if (!isPredefined && selectedModel) {
+    if (isOpen) {
+      setInputKey(apiKey || '');
+      setTestResult(null);
+      setStatusStep('');
+      const initialModel = selectedModel || 'gemini-3.8-flash';
+      setCurrentModel(initialModel);
+      const isPredefined = GEMINI_MODELS.some((m) => m.id === initialModel);
+      if (!isPredefined && initialModel) {
         setIsCustomModel(true);
-        setCustomModelInput(selectedModel);
+        setCustomModelInput(initialModel);
+      } else {
+        setIsCustomModel(false);
       }
     }
-  }, [selectedModel]);
+  }, [isOpen, apiKey, selectedModel]);
 
   if (!isOpen) return null;
 
+  const getActiveChosenModel = () => {
+    return isCustomModel ? (customModelInput.trim() || 'gemini-3.8-flash') : currentModel;
+  };
+
+  // Direct save without network ping (instant fallback)
+  const handleDirectSave = () => {
+    const trimmedKey = inputKey.trim();
+    if (!trimmedKey) {
+      setTestResult({
+        success: false,
+        message: isEnglish ? 'Please enter your Google Gemini API key.' : 'Vui lòng nhập API Key.'
+      });
+      return;
+    }
+    const chosenModel = getActiveChosenModel();
+    onSelectModel(chosenModel);
+    onSaveApiKey(trimmedKey);
+    setTestResult({
+      success: true,
+      message: isEnglish
+        ? `Saved key with model: ${chosenModel}`
+        : `Đã lưu khóa API với mô hình: ${chosenModel}`
+    });
+    setTimeout(() => onClose(), 800);
+  };
+
   const handleTestAndSave = async (e) => {
     e.preventDefault();
-    if (!inputKey.trim()) {
+    const trimmedKey = inputKey.trim();
+    if (!trimmedKey) {
       setTestResult({ 
         success: false, 
         message: isEnglish ? 'Please enter your Google Gemini API key.' : 'Vui lòng nhập API Key.' 
@@ -100,106 +179,133 @@ export default function ApiKeyModal({
 
     setTesting(true);
     setTestResult(null);
+    setStatusStep(isEnglish ? 'Checking API key (1/2)...' : 'Đang xác thực khóa API (1/2)...');
 
-    let chosenModel = isCustomModel ? (customModelInput.trim() || 'gemini-3.8-flash') : currentModel;
+    let chosenModel = getActiveChosenModel();
 
     try {
-      // 1. First test official /models endpoint to verify the key and get available models
-      const modelsUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${inputKey.trim()}`;
-      const modelsRes = await fetch(modelsUrl);
+      // Step 1: Validate key & list real available models via official /models endpoint (8s timeout)
+      const modelsUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmedKey)}`;
+      const modelsRes = await fetchWithTimeout(modelsUrl, { method: 'GET' }, 8000);
 
       if (!modelsRes.ok) {
         const errData = await modelsRes.json().catch(() => ({}));
         throw new Error(
           errData.error?.message || 
-          (isEnglish ? 'Invalid API Key or expired credentials.' : 'Khóa API không hợp lệ hoặc đã hết hạn.')
+          (isEnglish ? `Invalid API Key (HTTP ${modelsRes.status}).` : `Khóa API không hợp lệ (HTTP ${modelsRes.status}).`)
         );
       }
 
       const modelsData = await modelsRes.json();
-      const fetchedModels = (modelsData.models || []).map(m => m.name.replace('models/', ''));
+      const validModels = filterValidTextModels(modelsData.models || []);
+      setDiscoveredModels(validModels);
 
-      // If the chosen model is 2.5-flash and account only has 3.8, auto-switch
-      if (fetchedModels.length > 0 && !fetchedModels.includes(chosenModel)) {
-        const bestMatch = fetchedModels.find(m => m.includes('3.8-flash') || m.includes('3.8') || m.includes('flash')) || fetchedModels[0];
-        if (bestMatch) {
-          chosenModel = bestMatch;
-        }
+      // If user didn't pick a custom model and chosenModel isn't in account's list, pick best match cleanly
+      if (!isCustomModel && validModels.length > 0 && !validModels.includes(chosenModel)) {
+        chosenModel = pickBestModel(validModels, chosenModel);
       }
 
-      // 2. Test ping with the candidate model
-      const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${chosenModel}:generateContent?key=${inputKey.trim()}`;
-      const pingRes = await fetch(pingUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: 'Ping' }] }]
-        })
-      });
+      // Step 2: Fast model ping with strict 10-second timeout and small maxOutputTokens
+      setStatusStep(
+        isEnglish 
+          ? `Testing ${chosenModel} (2/2)...` 
+          : `Đang thử mô hình ${chosenModel} (2/2)...`
+      );
 
-      if (!pingRes.ok) {
-        const pingErrData = await pingRes.json().catch(() => ({}));
-        const rawErrMsg = pingErrData.error?.message || '';
-
-        // Check if Google suggested a specific model in the error message
-        const match = rawErrMsg.match(/use\s+models\/([a-zA-Z0-9.-]+)/i);
-        if (match && match[1]) {
-          const suggestedModel = match[1];
-          // Retry with the suggested model directly
-          const retryUrl = `https://generativelanguage.googleapis.com/v1beta/models/${suggestedModel}:generateContent?key=${inputKey.trim()}`;
-          const retryRes = await fetch(retryUrl, {
+      const testModelPing = async (modelId) => {
+        const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+        return fetchWithTimeout(
+          pingUrl,
+          {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: 'Ping' }] }]
+              contents: [{ role: 'user', parts: [{ text: 'Reply OK' }] }],
+              generationConfig: { maxOutputTokens: 16 }
             })
-          });
+          },
+          10000
+        );
+      };
 
-          if (retryRes.ok) {
-            setCurrentModel(suggestedModel);
-            onSelectModel(suggestedModel);
-            onSaveApiKey(inputKey.trim());
-            setTestResult({
-              success: true,
-              message: isEnglish
-                ? `Successfully connected & upgraded to Google's latest ${suggestedModel}!`
-                : `Kết nối thành công & đã tự động nâng cấp sang ${suggestedModel} mới nhất của Google!`
-            });
-            setTimeout(() => onClose(), 1500);
-            return;
+      let pingRes;
+      try {
+        pingRes = await testModelPing(chosenModel);
+      } catch (pingErr) {
+        // If only Step 2 timed out, Step 1 ALREADY verified the key is valid!
+        if (pingErr.name === 'AbortError') {
+          setCurrentModel(chosenModel);
+          onSelectModel(chosenModel);
+          onSaveApiKey(trimmedKey);
+          setTestResult({
+            success: true,
+            message: isEnglish
+              ? `API key verified & saved with ${chosenModel}! (Model response was slow during test ping, ready for use.)`
+              : `Khóa API hợp lệ & đã lưu với ${chosenModel}! (Phản hồi thử nghiệm hơi chậm nhưng đã sẵn sàng sử dụng.)`
+          });
+          setTimeout(() => onClose(), 1800);
+          return;
+        }
+        throw pingErr;
+      }
+
+      if (!pingRes.ok) {
+        const pingErrData = await pingRes.json().catch(() => ({}));
+        const rawErrMsg = pingErrData.error?.message || `HTTP ${pingRes.status}`;
+
+        // Auto-heal if Google recommends a specific replacement model in error text
+        const match = rawErrMsg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i);
+        const suggestedModel = match?.[1] || (chosenModel !== 'gemini-3.8-flash' ? 'gemini-3.8-flash' : null);
+
+        if (suggestedModel && suggestedModel !== chosenModel) {
+          setStatusStep(
+            isEnglish 
+              ? `Switching to ${suggestedModel}...` 
+              : `Đang chuyển sang ${suggestedModel}...`
+          );
+          try {
+            const retryRes = await testModelPing(suggestedModel);
+            if (retryRes.ok) {
+              chosenModel = suggestedModel;
+              setCurrentModel(suggestedModel);
+              setIsCustomModel(!GEMINI_MODELS.some((m) => m.id === suggestedModel));
+              if (!GEMINI_MODELS.some((m) => m.id === suggestedModel)) {
+                setCustomModelInput(suggestedModel);
+              }
+              onSelectModel(suggestedModel);
+              onSaveApiKey(trimmedKey);
+              setTestResult({
+                success: true,
+                message: isEnglish
+                  ? `Connected & upgraded automatically to ${suggestedModel}!`
+                  : `Kết nối thành công & tự động nâng cấp sang ${suggestedModel}!`
+              });
+              setTimeout(() => onClose(), 1500);
+              return;
+            }
+          } catch (retryErr) {
+            if (retryErr.name === 'AbortError') {
+              onSelectModel(suggestedModel);
+              onSaveApiKey(trimmedKey);
+              setTestResult({
+                success: true,
+                message: isEnglish
+                  ? `API key verified & saved with ${suggestedModel}!`
+                  : `Khóa API hợp lệ & đã lưu với ${suggestedModel}!`
+              });
+              setTimeout(() => onClose(), 1500);
+              return;
+            }
           }
         }
 
-        // Try gemini-3.8-flash as fallback
-        const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${inputKey.trim()}`;
-        const fallbackRes = await fetch(fallbackUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'Ping' }] }]
-          })
-        });
-
-        if (fallbackRes.ok) {
-          setCurrentModel('gemini-3.8-flash');
-          onSelectModel('gemini-3.8-flash');
-          onSaveApiKey(inputKey.trim());
-          setTestResult({
-            success: true,
-            message: isEnglish 
-              ? `Connected successfully! Auto-selected active model: gemini-3.8-flash`
-              : `Kết nối thành công! Đã tự động kích hoạt: gemini-3.8-flash`
-          });
-          setTimeout(() => onClose(), 1500);
-          return;
-        }
-
-        throw new Error(rawErrMsg || `Model ${chosenModel} is currently not accessible.`);
+        throw new Error(rawErrMsg);
       }
 
+      // Success!
       setCurrentModel(chosenModel);
       onSelectModel(chosenModel);
-      onSaveApiKey(inputKey.trim());
+      onSaveApiKey(trimmedKey);
       setTestResult({
         success: true,
         message: isEnglish 
@@ -209,19 +315,27 @@ export default function ApiKeyModal({
 
       setTimeout(() => {
         onClose();
-      }, 1500);
+      }, 1200);
     } catch (err) {
-      setTestResult({ 
-        success: false, 
-        message: err.message || (isEnglish ? 'API Key verification failed.' : 'Lỗi kiểm tra API Key.') 
+      const msg =
+        err.name === 'AbortError'
+          ? (isEnglish
+              ? 'Connection timed out after 8 seconds. Check your internet/VPN, or click "Save Without Test".'
+              : 'Quá thời gian kết nối (8 giây). Vui lòng kiểm tra mạng/VPN, hoặc bấm "Lưu Nhanh".')
+          : (err.message || (isEnglish ? 'API Key verification failed.' : 'Lỗi kiểm tra API Key.'));
+      setTestResult({
+        success: false,
+        message: msg
       });
     } finally {
       setTesting(false);
+      setStatusStep('');
     }
   };
 
   const handleClearKey = () => {
     setInputKey('');
+    setDiscoveredModels([]);
     onSaveApiKey('');
     setTestResult({ 
       success: true, 
@@ -259,7 +373,7 @@ export default function ApiKeyModal({
         </div>
 
         {/* Content */}
-        <div className="p-6 space-y-5">
+        <div className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
           
           {/* Free Tier Info Banner */}
           <div className="bg-amber-50 rounded-xl p-4 border border-amber-200/80 text-xs text-slate-700 space-y-2">
@@ -316,7 +430,7 @@ export default function ApiKeyModal({
             </div>
 
             {/* Model Selection Radios */}
-            <div className="pt-2">
+            <div className="pt-1">
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2 flex items-center justify-between">
                 <span>{isEnglish ? "Select Gemini Model" : "Chọn Mô Hình Gemini"}</span>
                 <span className="text-[11px] font-normal text-slate-500 lowercase">
@@ -363,6 +477,48 @@ export default function ApiKeyModal({
                 })}
               </div>
 
+              {/* Discovered Live Models from User's Account (shown after fetching /models) */}
+              {discoveredModels.length > 0 && (
+                <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                    <RefreshCw className="w-3 h-3 text-emerald-600" />
+                    <span>
+                      {isEnglish
+                        ? `Live Models Available on Your Key (${discoveredModels.length}):`
+                        : `Các Mô Hình Khả Dụng Trên Khóa Của Bạn (${discoveredModels.length}):`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    {discoveredModels.map((modelId) => {
+                      const active = getActiveChosenModel() === modelId;
+                      return (
+                        <button
+                          key={modelId}
+                          type="button"
+                          onClick={() => {
+                            const isPredefined = GEMINI_MODELS.some((m) => m.id === modelId);
+                            if (isPredefined) {
+                              setIsCustomModel(false);
+                              setCurrentModel(modelId);
+                            } else {
+                              setIsCustomModel(true);
+                              setCustomModelInput(modelId);
+                            }
+                          }}
+                          className={`text-[11px] font-mono px-2 py-0.5 rounded-md border cursor-pointer transition-all ${
+                            active
+                              ? 'bg-amber-700 text-white border-amber-700 font-bold'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400'
+                          }`}
+                        >
+                          {modelId}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Custom Model Input Option */}
               <div className="mt-2.5">
                 <div 
@@ -398,31 +554,42 @@ export default function ApiKeyModal({
 
             {/* Test result message */}
             {testResult && (
-              <div className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
+              <div className={`p-3 rounded-xl text-xs flex items-start gap-2 ${
                 testResult.success 
                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' 
                   : 'bg-rose-50 text-rose-800 border border-rose-200'
               }`}>
                 {testResult.success ? (
-                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 )}
-                <span>{testResult.message}</span>
+                <span className="break-words">{testResult.message}</span>
               </div>
             )}
 
             {/* Footer Buttons */}
-            <div className="flex items-center justify-between pt-2">
-              {apiKey ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div className="flex items-center gap-3">
+                {apiKey && (
+                  <button
+                    type="button"
+                    onClick={handleClearKey}
+                    className="text-xs font-semibold text-rose-600 hover:text-rose-700 underline cursor-pointer"
+                  >
+                    {isEnglish ? "Remove Key" : "Xóa Khóa"}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={handleClearKey}
-                  className="text-xs font-semibold text-rose-600 hover:text-rose-700 underline cursor-pointer"
+                  onClick={handleDirectSave}
+                  disabled={testing}
+                  className="text-xs font-semibold text-slate-600 hover:text-amber-800 underline cursor-pointer disabled:opacity-50"
+                  title="Save key & model directly without running a live ping"
                 >
-                  {isEnglish ? "Remove Current Key" : "Xóa Khóa Hiện Tại"}
+                  {isEnglish ? "Save Without Test" : "Lưu Nhanh (Bỏ Qua Thử)"}
                 </button>
-              ) : <div></div>}
+              </div>
 
               <div className="flex items-center gap-2">
                 <button
@@ -440,7 +607,7 @@ export default function ApiKeyModal({
                   {testing ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>{isEnglish ? "Validating Key & Model..." : "Đang Kiểm Tra..."}</span>
+                      <span>{statusStep || (isEnglish ? "Validating..." : "Đang Kiểm Tra...")}</span>
                     </>
                   ) : (
                     <>

@@ -186,24 +186,26 @@ You must return a valid JSON object strictly adhering to this schema:
 Respond ONLY with valid JSON.
 `;
 
-  // Filter unique modern candidate models (gemini-3.8-flash prioritized)
+  // Filter unique modern candidate models (respecting user's choice first, then 3.8-flash fallback)
   const candidateModels = Array.from(new Set([
-    selectedModel && selectedModel !== 'gemini-1.5-flash' && selectedModel !== 'gemini-2.5-flash'
+    selectedModel && selectedModel !== 'gemini-1.5-flash'
       ? selectedModel
       : 'gemini-3.8-flash',
     'gemini-3.8-flash',
-    'gemini-3.8-pro',
-    'gemini-2.5-flash'
+    'gemini-3.8-pro'
   ])).filter(Boolean);
 
   let lastError = null;
 
   for (let i = 0; i < candidateModels.length; i++) {
     const model = candidateModels[i];
+    const controller = new AbortController();
+    const timerId = setTimeout(() => controller.abort(), 45000);
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
       const response = await fetch(url, {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json'
         },
@@ -222,12 +224,14 @@ Respond ONLY with valid JSON.
         })
       });
 
+      clearTimeout(timerId);
+
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         const rawMsg = errorData.error?.message || `API error (${response.status}: ${response.statusText})`;
         
         // Auto-heal if Google suggests a specific model
-        const match = rawMsg.match(/use\s+models\/([a-zA-Z0-9.-]+)/i);
+        const match = rawMsg.match(/use\s+models\/([a-zA-Z0-9._-]+)/i);
         if (match && match[1] && !candidateModels.includes(match[1])) {
           candidateModels.splice(i + 1, 0, match[1]); // insert suggested model next
         }
@@ -267,7 +271,12 @@ Respond ONLY with valid JSON.
         rawStudyPackage: parsed.studyPackage
       };
     } catch (err) {
-      lastError = err;
+      clearTimeout(timerId);
+      if (err.name === 'AbortError') {
+        lastError = new Error(`Model ${model} timed out after 45 seconds. Try switching to gemini-3.8-flash.`);
+      } else {
+        lastError = err;
+      }
     }
   }
 
