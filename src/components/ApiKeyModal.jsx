@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, 
   Key, 
@@ -9,67 +9,171 @@ import {
   EyeOff, 
   Sparkles, 
   ShieldCheck, 
-  Loader2 
+  Loader2, 
+  Cpu, 
+  CheckCircle2 
 } from 'lucide-react';
+import { UI_STRINGS } from '../data/translations';
+
+export const GEMINI_MODELS = [
+  {
+    id: 'gemini-2.5-flash',
+    name: 'Gemini 2.5 Flash',
+    badge: 'Recommended',
+    badgeVi: 'Khuyên Dùng',
+    descEn: 'Fastest generation, balanced theological depth, 100% free tier support on Google AI Studio.',
+    descVi: 'Tốc độ cực nhanh, chiều sâu thần học chuẩn xác, hỗ trợ miễn phí trên Google AI Studio.'
+  },
+  {
+    id: 'gemini-2.5-pro',
+    name: 'Gemini 2.5 Pro',
+    badge: 'High Reasoning',
+    badgeVi: 'Chuyên Sâu',
+    descEn: 'Deepest exegetical reasoning, richer Greek/Hebrew nuances, and expansive cultural parables.',
+    descVi: 'Khả năng suy luận thần học sâu nhất, đào sâu từ gốc Hy Lạp/Hê-bơ-rơ và ngụ ngôn phong phú.'
+  },
+  {
+    id: 'gemini-2.0-flash',
+    name: 'Gemini 2.0 Flash',
+    badge: 'High Speed',
+    badgeVi: 'Nhanh Nhẹ',
+    descEn: 'Next-gen responsive model for rapid sermon structuring and instant study outlines.',
+    descVi: 'Mô hình thế hệ mới phản hồi nhanh, phù hợp soạn thảo tức thì.'
+  },
+  {
+    id: 'gemini-2.0-flash-lite',
+    name: 'Gemini 2.0 Flash Lite',
+    badge: 'Lightweight',
+    badgeVi: 'Tiết Kiệm',
+    descEn: 'Lightweight and highly responsive model for quick sermon points and notes.',
+    descVi: 'Gọn nhẹ, tiết kiệm tài nguyên cho các ghi chú nhanh.'
+  }
+];
 
 export default function ApiKeyModal({
   isOpen,
   onClose,
   apiKey,
-  onSaveApiKey
+  onSaveApiKey,
+  selectedModel = 'gemini-2.5-flash',
+  onSelectModel,
+  mainLanguage = 'en'
 }) {
+  const isEnglish = mainLanguage === 'en';
   const [inputKey, setInputKey] = useState(apiKey || '');
+  const [currentModel, setCurrentModel] = useState(selectedModel || 'gemini-2.5-flash');
+  const [customModelInput, setCustomModelInput] = useState('');
+  const [isCustomModel, setIsCustomModel] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null); // { success: boolean, message: string }
+  const [availableModelsList, setAvailableModelsList] = useState([]);
+
+  useEffect(() => {
+    setInputKey(apiKey || '');
+  }, [apiKey]);
+
+  useEffect(() => {
+    setCurrentModel(selectedModel || 'gemini-2.5-flash');
+    const isPredefined = GEMINI_MODELS.some(m => m.id === selectedModel);
+    if (!isPredefined && selectedModel) {
+      setIsCustomModel(true);
+      setCustomModelInput(selectedModel);
+    }
+  }, [selectedModel]);
 
   if (!isOpen) return null;
 
   const handleTestAndSave = async (e) => {
     e.preventDefault();
     if (!inputKey.trim()) {
-      setTestResult({ success: false, message: 'Vui lòng nhập API Key.' });
+      setTestResult({ 
+        success: false, 
+        message: isEnglish ? 'Please enter your Google Gemini API key.' : 'Vui lòng nhập API Key.' 
+      });
       return;
     }
 
     setTesting(true);
     setTestResult(null);
 
+    const chosenModel = isCustomModel ? (customModelInput.trim() || 'gemini-2.5-flash') : currentModel;
+
     try {
-      // Test the key with a quick lightweight ping to Gemini
-      const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${inputKey.trim()}`;
-      const res = await fetch(testUrl, {
+      // 1. First validate API key against the official /models endpoint
+      // This endpoint NEVER fails due to deprecated models!
+      const modelsUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${inputKey.trim()}`;
+      const modelsRes = await fetch(modelsUrl);
+
+      if (!modelsRes.ok) {
+        const errData = await modelsRes.json().catch(() => ({}));
+        throw new Error(
+          errData.error?.message || 
+          (isEnglish ? 'Invalid API Key or expired credentials.' : 'Khóa API không hợp lệ hoặc đã hết hạn.')
+        );
+      }
+
+      const modelsData = await modelsRes.json();
+      const fetchedModels = (modelsData.models || []).map(m => m.name.replace('models/', ''));
+      setAvailableModelsList(fetchedModels);
+
+      // 2. Validate chosen model specifically with a lightweight ping
+      const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${chosenModel}:generateContent?key=${inputKey.trim()}`;
+      const pingRes = await fetch(pingUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: 'Ping test' }] }]
+          contents: [{ role: 'user', parts: [{ text: 'Ping' }] }]
         })
       });
 
-      if (!res.ok) {
-        // Try fallback to gemini-1.5-flash
-        const testFallback = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${inputKey.trim()}`;
-        const res2 = await fetch(testFallback, {
+      if (!pingRes.ok) {
+        // If chosen model failed, see if gemini-2.5-flash or gemini-2.0-flash works
+        const fallbackModel = fetchedModels.find(m => m.includes('2.5-flash') || m.includes('2.0-flash')) || 'gemini-2.5-flash';
+        const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${fallbackModel}:generateContent?key=${inputKey.trim()}`;
+        const fallbackRes = await fetch(fallbackUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'Ping test' }] }]
+            contents: [{ role: 'user', parts: [{ text: 'Ping' }] }]
           })
         });
 
-        if (!res2.ok) {
-          const errData = await res2.json().catch(() => ({}));
-          throw new Error(errData.error?.message || 'Khóa API không hợp lệ hoặc đã hết hạn.');
+        if (fallbackRes.ok) {
+          setCurrentModel(fallbackModel);
+          onSelectModel(fallbackModel);
+          onSaveApiKey(inputKey.trim());
+          setTestResult({
+            success: true,
+            message: isEnglish
+              ? `Connected successfully! Auto-selected active model: ${fallbackModel}`
+              : `Kết nối thành công! Đã tự động kích hoạt mô hình: ${fallbackModel}`
+          });
+          setTimeout(() => onClose(), 1500);
+          return;
         }
+
+        const pingErrData = await pingRes.json().catch(() => ({}));
+        throw new Error(pingErrData.error?.message || `Model ${chosenModel} is currently not accessible.`);
       }
 
+      onSelectModel(chosenModel);
       onSaveApiKey(inputKey.trim());
-      setTestResult({ success: true, message: 'Khóa API Gemini hợp lệ và đã được lưu an toàn!' });
+      setTestResult({
+        success: true,
+        message: isEnglish 
+          ? `Gemini API Key verified with model: ${chosenModel}!`
+          : `Khóa API Gemini hợp lệ và đã kích hoạt mô hình: ${chosenModel}!`
+      });
+
       setTimeout(() => {
         onClose();
       }, 1500);
     } catch (err) {
-      setTestResult({ success: false, message: err.message || 'Lỗi kiểm tra API Key.' });
+      setTestResult({ 
+        success: false, 
+        message: err.message || (isEnglish ? 'API Key verification failed.' : 'Lỗi kiểm tra API Key.') 
+      });
     } finally {
       setTesting(false);
     }
@@ -78,22 +182,31 @@ export default function ApiKeyModal({
   const handleClearKey = () => {
     setInputKey('');
     onSaveApiKey('');
-    setTestResult({ success: true, message: 'Đã xóa khóa API.' });
+    setTestResult({ 
+      success: true, 
+      message: isEnglish ? 'API Key removed.' : 'Đã xóa khóa API.' 
+    });
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-xl w-full border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 my-8">
         
         {/* Header */}
         <div className="bg-gradient-to-r from-amber-600 to-amber-700 px-6 py-4 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
-              <Key className="w-4 h-4 text-white" />
+              <Cpu className="w-4 h-4 text-white" />
             </div>
             <div>
-              <h2 className="font-serif font-bold text-lg">Cài Đặt Google Gemini AI</h2>
-              <p className="text-xs text-amber-100">Kích hoạt tạo bài giảng cho bất kỳ câu Kinh Thánh nào</p>
+              <h2 className="font-serif font-bold text-lg">
+                {isEnglish ? "Google Gemini AI & Model Selector" : "Cài Đặt Google Gemini & Chọn Mô Hình"}
+              </h2>
+              <p className="text-xs text-amber-100">
+                {isEnglish 
+                  ? "Configure modern Gemini models (2.5 Flash, 2.5 Pro, 2.0 Flash)" 
+                  : "Hỗ trợ các mô hình hiện đại 2.5 Flash, 2.5 Pro và 2.0 Flash"}
+              </p>
             </div>
           </div>
           <button
@@ -105,16 +218,18 @@ export default function ApiKeyModal({
         </div>
 
         {/* Content */}
-        <div className="p-6 space-y-4">
+        <div className="p-6 space-y-5">
           
           {/* Free Tier Info Banner */}
           <div className="bg-amber-50 rounded-xl p-4 border border-amber-200/80 text-xs text-slate-700 space-y-2">
             <div className="flex items-center gap-2 font-bold text-amber-900">
               <Sparkles className="w-4 h-4 text-amber-700" />
-              <span>Miễn Phí 100% Qua Google AI Studio</span>
+              <span>{isEnglish ? "100% Free Tier via Google AI Studio" : "Miễn Phí 100% Qua Google AI Studio"}</span>
             </div>
             <p className="leading-relaxed">
-              Google cung cấp gói miễn phí lên đến <strong>1.500 yêu cầu / ngày</strong> (15 yêu cầu / phút) cho các mô hình Gemini Flash. Mục sư có thể lấy mã khóa hoàn toàn miễn phí chỉ trong 1 phút!
+              {isEnglish 
+                ? "Google AI Studio provides a free tier covering up to 1,500 daily requests for Gemini Flash models. (Gemini 1.5 has been sunsetted; this app uses modern Gemini 2.5 & 2.0 models)."
+                : "Google cung cấp gói miễn phí lên đến 1.500 yêu cầu / ngày cho các mô hình Gemini Flash. (Bản Gemini 1.5 đã cũ; hệ thống đã nâng cấp toàn bộ sang Gemini 2.5 và 2.0)."}
             </p>
             <a
               href="https://aistudio.google.com/app/apikey"
@@ -122,13 +237,15 @@ export default function ApiKeyModal({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 text-amber-800 hover:text-amber-950 font-bold underline cursor-pointer pt-1"
             >
-              <span>Lấy API Key Miễn Phí Tại Google AI Studio</span>
+              <span>{isEnglish ? "Get Free API Key at Google AI Studio" : "Lấy API Key Miễn Phí Tại Google AI Studio"}</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
 
           {/* Form */}
           <form onSubmit={handleTestAndSave} className="space-y-4">
+            
+            {/* API Key Input */}
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                 Google Gemini API Key
@@ -144,17 +261,101 @@ export default function ApiKeyModal({
                 <button
                   type="button"
                   onClick={() => setShowKey(!showKey)}
-                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
               <p className="text-[11px] text-slate-700 mt-1 flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                Khóa được lưu bảo mật trong trình duyệt của bạn (LocalStorage) và không gửi tới bất kỳ máy chủ nào khác.
+                {isEnglish 
+                  ? "Stored securely in your local browser storage. Never transmitted to third-party servers."
+                  : "Khóa được lưu bảo mật trong trình duyệt của bạn (LocalStorage) và không gửi tới bất kỳ máy chủ nào khác."}
               </p>
             </div>
 
+            {/* Model Selection Radios */}
+            <div className="pt-2">
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2 flex items-center justify-between">
+                <span>{isEnglish ? "Select Gemini Model" : "Chọn Mô Hình Gemini"}</span>
+                <span className="text-[11px] font-normal text-slate-500 lowercase">
+                  active: {isCustomModel ? (customModelInput || 'custom') : currentModel}
+                </span>
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {GEMINI_MODELS.map((m) => {
+                  const isChecked = !isCustomModel && currentModel === m.id;
+                  return (
+                    <div
+                      key={m.id}
+                      onClick={() => {
+                        setIsCustomModel(false);
+                        setCurrentModel(m.id);
+                      }}
+                      className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
+                        isChecked 
+                          ? 'border-amber-600 bg-amber-50/80 ring-1 ring-amber-600/20 shadow-xs' 
+                          : 'border-slate-200 hover:border-slate-300 bg-white'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-bold text-xs text-slate-900">{m.name}</span>
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                            isChecked ? 'bg-amber-200 text-amber-950' : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            {isEnglish ? m.badge : m.badgeVi}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-snug">
+                          {isEnglish ? m.descEn : m.descVi}
+                        </p>
+                      </div>
+
+                      <div className="mt-2 pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+                        <code>{m.id}</code>
+                        {isChecked && <CheckCircle2 className="w-3.5 h-3.5 text-amber-700" />}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Custom Model Input Option */}
+              <div className="mt-2.5">
+                <div 
+                  onClick={() => setIsCustomModel(true)}
+                  className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                    isCustomModel ? 'border-amber-600 bg-amber-50/60' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-bold text-slate-800">
+                      {isEnglish ? "Custom Model Name (Advanced)" : "Tên Mô Hình Tự Nhập (Nâng Cao)"}
+                    </span>
+                    <input
+                      type="radio"
+                      checked={isCustomModel}
+                      onChange={() => setIsCustomModel(true)}
+                      className="text-amber-600 focus:ring-amber-500"
+                    />
+                  </div>
+                  {isCustomModel && (
+                    <input
+                      type="text"
+                      value={customModelInput}
+                      onChange={(e) => setCustomModelInput(e.target.value)}
+                      placeholder="e.g. gemini-2.5-flash or gemini-2.5-pro"
+                      className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  )}
+                </div>
+              </div>
+
+            </div>
+
+            {/* Test result message */}
             {testResult && (
               <div className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
                 testResult.success 
@@ -170,6 +371,7 @@ export default function ApiKeyModal({
               </div>
             )}
 
+            {/* Footer Buttons */}
             <div className="flex items-center justify-between pt-2">
               {apiKey ? (
                 <button
@@ -177,7 +379,7 @@ export default function ApiKeyModal({
                   onClick={handleClearKey}
                   className="text-xs font-semibold text-rose-600 hover:text-rose-700 underline cursor-pointer"
                 >
-                  Xóa Khóa Hiện Tại
+                  {isEnglish ? "Remove Current Key" : "Xóa Khóa Hiện Tại"}
                 </button>
               ) : <div></div>}
 
@@ -187,7 +389,7 @@ export default function ApiKeyModal({
                   onClick={onClose}
                   className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
-                  Đóng
+                  {isEnglish ? "Close" : "Đóng"}
                 </button>
                 <button
                   type="submit"
@@ -197,12 +399,12 @@ export default function ApiKeyModal({
                   {testing ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Đang Kiểm Tra...</span>
+                      <span>{isEnglish ? "Validating Key & Model..." : "Đang Kiểm Tra..."}</span>
                     </>
                   ) : (
                     <>
                       <Check className="w-3.5 h-3.5" />
-                      <span>Lưu & Kích Hoạt</span>
+                      <span>{isEnglish ? "Save & Activate" : "Lưu & Kích Hoạt"}</span>
                     </>
                   )}
                 </button>

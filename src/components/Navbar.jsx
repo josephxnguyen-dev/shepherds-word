@@ -1,12 +1,12 @@
 import React from 'react';
 import { 
   BookOpen, 
-  Sparkles, 
   Maximize2, 
   Key, 
   Bookmark, 
   Printer, 
-  Globe 
+  Globe, 
+  Cpu 
 } from 'lucide-react';
 import { UI_STRINGS } from '../data/translations';
 
@@ -17,10 +17,20 @@ export default function Navbar({
   onOpenApiKeyModal,
   onOpenSavedDrawer,
   hasApiKey,
+  selectedModel = 'gemini-2.5-flash',
   savedCount,
   onPrint
 }) {
   const t = UI_STRINGS[mainLanguage === 'en' ? 'en' : 'vi'];
+  const isEnglish = mainLanguage === 'en';
+
+  const formatModelLabel = (modelId) => {
+    if (modelId.includes('2.5-pro')) return '2.5 Pro';
+    if (modelId.includes('2.5-flash')) return '2.5 Flash';
+    if (modelId.includes('2.0-flash-lite')) return '2.0 Lite';
+    if (modelId.includes('2.0-flash')) return '2.0 Flash';
+    return modelId.replace('gemini-', '');
+  };
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
@@ -128,7 +138,7 @@ export default function Navbar({
               )}
             </button>
 
-            {/* AI Key Settings */}
+            {/* AI Key & Model Settings */}
             <button
               onClick={onOpenApiKeyModal}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold transition-all duration-200 active:scale-95 shadow-xs border cursor-pointer ${
@@ -136,13 +146,13 @@ export default function Navbar({
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
                   : 'bg-amber-600 text-white border-amber-600 hover:bg-amber-700'
               }`}
-              title="Google Gemini AI Key settings"
+              title="Google Gemini AI Key and Model Selection"
             >
-              <Key className="w-4 h-4" />
+              <Cpu className="w-4 h-4" />
               <span className="hidden sm:inline">
-                {hasApiKey ? t.navAiKeyReady : t.navAiKeyConnect}
+                {hasApiKey ? `AI: ${formatModelLabel(selectedModel)}` : (isEnglish ? 'Set AI Model & Key' : 'Cài Đặt AI')}
               </span>
-              <span className="sm:hidden">AI</span>
+              <span className="sm:hidden">{formatModelLabel(selectedModel)}</span>
             </button>
 
           </div>

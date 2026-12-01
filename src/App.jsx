@@ -26,6 +26,11 @@ export default function App() {
     return localStorage.getItem('shepherd_lesson_length') || 'medium';
   });
 
+  // Selected Gemini Model (modern 2.5 / 2.0 models)
+  const [selectedModel, setSelectedModel] = useState(() => {
+    return localStorage.getItem('shepherd_gemini_model') || 'gemini-2.5-flash';
+  });
+
   const [selectedPassageId, setSelectedPassageId] = useState('php-4-6-7');
   const [audienceMode, setAudienceMode] = useState('sermon'); // 'sermon' | 'youth' | 'smallGroup'
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('shepherd_gemini_key') || '');
@@ -80,6 +85,13 @@ export default function App() {
         ? `Adjusted lesson plan to ${label}` 
         : `Đã chỉnh thời lượng bài giảng sang ${label}`
     );
+  };
+
+  // Persist selected model
+  const handleSelectModel = (modelId) => {
+    setSelectedModel(modelId);
+    localStorage.setItem('shepherd_gemini_model', modelId);
+    showToast(`Active AI Model: ${modelId}`);
   };
 
   // Save custom passages to localStorage
@@ -167,7 +179,8 @@ export default function App() {
         verseReference,
         audienceMode,
         lessonLength,
-        customFocus: customNote
+        customFocus: customNote,
+        selectedModel
       });
 
       // Add to custom passages pool and select it
@@ -175,8 +188,8 @@ export default function App() {
       setSelectedPassageId(generatedPassage.id);
       showToast(
         isEnglish 
-          ? `Successfully generated outline for "${generatedPassage.referenceEn || verseReference}"!`
-          : `Đã soạn thành công bài giảng cho "${generatedPassage.referenceVi}"!`
+          ? `Generated with ${selectedModel} for "${generatedPassage.referenceEn || verseReference}"!`
+          : `Đã soạn thành công với ${selectedModel} cho "${generatedPassage.referenceVi}"!`
       );
     } catch (err) {
       console.error(err);
@@ -201,7 +214,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Navbar with Language Toggle */}
+      {/* Navbar with Language Toggle and Active Model */}
       <Navbar
         mainLanguage={mainLanguage}
         onChangeMainLanguage={handleSetMainLanguage}
@@ -209,6 +222,7 @@ export default function App() {
         onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
         onOpenSavedDrawer={() => setIsSavedDrawerOpen(true)}
         hasApiKey={Boolean(apiKey)}
+        selectedModel={selectedModel}
         savedCount={savedPassages.length}
         onPrint={handlePrint}
       />
@@ -328,12 +342,15 @@ export default function App() {
         studyPackage={currentStudyPackage}
       />
 
-      {/* Google Gemini API Key Modal */}
+      {/* Google Gemini API Key and Model Selector Modal */}
       <ApiKeyModal
         isOpen={isApiKeyModalOpen}
         onClose={() => setIsApiKeyModalOpen(false)}
         apiKey={apiKey}
         onSaveApiKey={handleSaveApiKey}
+        selectedModel={selectedModel}
+        onSelectModel={handleSelectModel}
+        mainLanguage={mainLanguage}
       />
 
       {/* Saved Sermon Notes Drawer */}

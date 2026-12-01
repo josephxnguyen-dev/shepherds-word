@@ -1,5 +1,6 @@
 // Service to call Google Gemini API for live sermon generation on any Bible verse
 // Strictly prompts for natural, authentic, pastoral Vietnamese (không dịch máy gượng gạo)
+// Uses modern Gemini 2.5 and 2.0 models (deprecated 1.5 removed)
 
 export async function generateSermonStudy({
   apiKey,
@@ -185,10 +186,17 @@ You must return a valid JSON object strictly adhering to this schema:
 Respond ONLY with valid JSON.
 `;
 
-  const models = [selectedModel, 'gemini-2.5-flash', 'gemini-1.5-flash'];
+  // Filter unique modern candidate models (no deprecated 1.5)
+  const candidateModels = Array.from(new Set([
+    selectedModel || 'gemini-2.5-flash',
+    'gemini-2.5-flash',
+    'gemini-2.0-flash',
+    'gemini-2.5-pro'
+  ])).filter(Boolean);
+
   let lastError = null;
 
-  for (const model of models) {
+  for (const model of candidateModels) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
       const response = await fetch(url, {
