@@ -1,6 +1,6 @@
 // Service to call Google Gemini API for live sermon generation on any Bible verse
 // Strictly prompts for natural, authentic, pastoral Vietnamese (không dịch máy gượng gạo)
-// Uses modern Gemini 2.5 and 2.0 models (deprecated 1.5 removed)
+// Defaults to Google's latest gemini-3.8-flash with auto-healing model fallbacks
 
 export async function generateSermonStudy({
   apiKey,
@@ -8,7 +8,7 @@ export async function generateSermonStudy({
   audienceMode = 'sermon', // 'sermon' | 'youth' | 'smallGroup'
   lessonLength = 'medium', // 'short' | 'medium' | 'long'
   customFocus = '',
-  selectedModel = 'gemini-2.5-flash'
+  selectedModel = 'gemini-3.8-flash'
 }) {
   if (!apiKey || !apiKey.trim()) {
     throw new Error('Vui lòng cung cấp Gemini API Key để tạo bài giảng cho câu Kinh Thánh mới.');
@@ -186,17 +186,20 @@ You must return a valid JSON object strictly adhering to this schema:
 Respond ONLY with valid JSON.
 `;
 
-  // Filter unique modern candidate models (no deprecated 1.5)
+  // Filter unique modern candidate models (gemini-3.8-flash prioritized)
   const candidateModels = Array.from(new Set([
-    selectedModel || 'gemini-2.5-flash',
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
-    'gemini-2.5-pro'
+    selectedModel && selectedModel !== 'gemini-1.5-flash' && selectedModel !== 'gemini-2.5-flash'
+      ? selectedModel
+      : 'gemini-3.8-flash',
+    'gemini-3.8-flash',
+    'gemini-3.8-pro',
+    'gemini-2.5-flash'
   ])).filter(Boolean);
 
   let lastError = null;
 
-  for (const model of candidateModels) {
+  for (let i = 0; i < candidateModels.length; i++) {
+    const model = candidateModels[i];
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
       const response = await fetch(url, {
@@ -221,8 +224,15 @@ Respond ONLY with valid JSON.
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        const message = errorData.error?.message || `API error (${response.status}: ${response.statusText})`;
-        lastError = new Error(message);
+        const rawMsg = errorData.error?.message || `API error (${response.status}: ${response.statusText})`;
+        
+        // Auto-heal if Google suggests a specific model
+        const match = rawMsg.match(/use\s+models\/([a-zA-Z0-9.-]+)/i);
+        if (match && match[1] && !candidateModels.includes(match[1])) {
+          candidateModels.splice(i + 1, 0, match[1]); // insert suggested model next
+        }
+
+        lastError = new Error(rawMsg);
         continue;
       }
 

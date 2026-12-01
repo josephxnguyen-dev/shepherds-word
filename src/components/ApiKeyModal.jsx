@@ -13,40 +13,39 @@ import {
   Cpu, 
   CheckCircle2 
 } from 'lucide-react';
-import { UI_STRINGS } from '../data/translations';
 
 export const GEMINI_MODELS = [
   {
+    id: 'gemini-3.8-flash',
+    name: 'Gemini 3.8 Flash',
+    badge: 'Latest & Recommended',
+    badgeVi: 'Mới Nhất (Khuyên Dùng)',
+    descEn: 'Google’s latest generation model. Fastest, highest quality, and 100% free tier on Google AI Studio.',
+    descVi: 'Mô hình thế hệ 3.8 mới nhất của Google. Tốc độ cao nhất, thần học sâu sắc và hỗ trợ miễn phí.'
+  },
+  {
+    id: 'gemini-3.8-pro',
+    name: 'Gemini 3.8 Pro',
+    badge: 'Pro Reasoning',
+    badgeVi: 'Chuyên Sâu 3.8',
+    descEn: 'Supreme theological reasoning, deep Greek/Hebrew exegesis, and expansive sermon illustrations.',
+    descVi: 'Khả năng suy luận thần học và giải kinh chuyên sâu nhất cho bục giảng.'
+  },
+  {
     id: 'gemini-2.5-flash',
     name: 'Gemini 2.5 Flash',
-    badge: 'Recommended',
-    badgeVi: 'Khuyên Dùng',
-    descEn: 'Fastest generation, balanced theological depth, 100% free tier support on Google AI Studio.',
-    descVi: 'Tốc độ cực nhanh, chiều sâu thần học chuẩn xác, hỗ trợ miễn phí trên Google AI Studio.'
+    badge: 'Legacy 2.5',
+    badgeVi: 'Thế Hệ 2.5',
+    descEn: 'Prior generation model (may only be available to older account keys).',
+    descVi: 'Mô hình thế hệ 2.5 (dành cho các tài khoản cũ).'
   },
   {
     id: 'gemini-2.5-pro',
     name: 'Gemini 2.5 Pro',
-    badge: 'High Reasoning',
-    badgeVi: 'Chuyên Sâu',
-    descEn: 'Deepest exegetical reasoning, richer Greek/Hebrew nuances, and expansive cultural parables.',
-    descVi: 'Khả năng suy luận thần học sâu nhất, đào sâu từ gốc Hy Lạp/Hê-bơ-rơ và ngụ ngôn phong phú.'
-  },
-  {
-    id: 'gemini-2.0-flash',
-    name: 'Gemini 2.0 Flash',
-    badge: 'High Speed',
-    badgeVi: 'Nhanh Nhẹ',
-    descEn: 'Next-gen responsive model for rapid sermon structuring and instant study outlines.',
-    descVi: 'Mô hình thế hệ mới phản hồi nhanh, phù hợp soạn thảo tức thì.'
-  },
-  {
-    id: 'gemini-2.0-flash-lite',
-    name: 'Gemini 2.0 Flash Lite',
-    badge: 'Lightweight',
-    badgeVi: 'Tiết Kiệm',
-    descEn: 'Lightweight and highly responsive model for quick sermon points and notes.',
-    descVi: 'Gọn nhẹ, tiết kiệm tài nguyên cho các ghi chú nhanh.'
+    badge: 'Legacy 2.5 Pro',
+    badgeVi: 'Thế Hệ 2.5 Pro',
+    descEn: 'Prior generation Pro model for existing accounts.',
+    descVi: 'Mô hình Pro thế hệ 2.5.'
   }
 ];
 
@@ -55,30 +54,35 @@ export default function ApiKeyModal({
   onClose,
   apiKey,
   onSaveApiKey,
-  selectedModel = 'gemini-2.5-flash',
+  selectedModel = 'gemini-3.8-flash',
   onSelectModel,
   mainLanguage = 'en'
 }) {
   const isEnglish = mainLanguage === 'en';
   const [inputKey, setInputKey] = useState(apiKey || '');
-  const [currentModel, setCurrentModel] = useState(selectedModel || 'gemini-2.5-flash');
+  const [currentModel, setCurrentModel] = useState(selectedModel || 'gemini-3.8-flash');
   const [customModelInput, setCustomModelInput] = useState('');
   const [isCustomModel, setIsCustomModel] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null); // { success: boolean, message: string }
-  const [availableModelsList, setAvailableModelsList] = useState([]);
 
   useEffect(() => {
     setInputKey(apiKey || '');
   }, [apiKey]);
 
   useEffect(() => {
-    setCurrentModel(selectedModel || 'gemini-2.5-flash');
-    const isPredefined = GEMINI_MODELS.some(m => m.id === selectedModel);
-    if (!isPredefined && selectedModel) {
-      setIsCustomModel(true);
-      setCustomModelInput(selectedModel);
+    // If the saved model was the obsolete 2.5 or 1.5, auto-upgrade to 3.8
+    if (!selectedModel || selectedModel === 'gemini-1.5-flash' || selectedModel === 'gemini-2.5-flash') {
+      setCurrentModel('gemini-3.8-flash');
+      if (onSelectModel) onSelectModel('gemini-3.8-flash');
+    } else {
+      setCurrentModel(selectedModel);
+      const isPredefined = GEMINI_MODELS.some(m => m.id === selectedModel);
+      if (!isPredefined && selectedModel) {
+        setIsCustomModel(true);
+        setCustomModelInput(selectedModel);
+      }
     }
   }, [selectedModel]);
 
@@ -97,11 +101,10 @@ export default function ApiKeyModal({
     setTesting(true);
     setTestResult(null);
 
-    const chosenModel = isCustomModel ? (customModelInput.trim() || 'gemini-2.5-flash') : currentModel;
+    let chosenModel = isCustomModel ? (customModelInput.trim() || 'gemini-3.8-flash') : currentModel;
 
     try {
-      // 1. First validate API key against the official /models endpoint
-      // This endpoint NEVER fails due to deprecated models!
+      // 1. First test official /models endpoint to verify the key and get available models
       const modelsUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${inputKey.trim()}`;
       const modelsRes = await fetch(modelsUrl);
 
@@ -115,9 +118,16 @@ export default function ApiKeyModal({
 
       const modelsData = await modelsRes.json();
       const fetchedModels = (modelsData.models || []).map(m => m.name.replace('models/', ''));
-      setAvailableModelsList(fetchedModels);
 
-      // 2. Validate chosen model specifically with a lightweight ping
+      // If the chosen model is 2.5-flash and account only has 3.8, auto-switch
+      if (fetchedModels.length > 0 && !fetchedModels.includes(chosenModel)) {
+        const bestMatch = fetchedModels.find(m => m.includes('3.8-flash') || m.includes('3.8') || m.includes('flash')) || fetchedModels[0];
+        if (bestMatch) {
+          chosenModel = bestMatch;
+        }
+      }
+
+      // 2. Test ping with the candidate model
       const pingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${chosenModel}:generateContent?key=${inputKey.trim()}`;
       const pingRes = await fetch(pingUrl, {
         method: 'POST',
@@ -128,9 +138,40 @@ export default function ApiKeyModal({
       });
 
       if (!pingRes.ok) {
-        // If chosen model failed, see if gemini-2.5-flash or gemini-2.0-flash works
-        const fallbackModel = fetchedModels.find(m => m.includes('2.5-flash') || m.includes('2.0-flash')) || 'gemini-2.5-flash';
-        const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${fallbackModel}:generateContent?key=${inputKey.trim()}`;
+        const pingErrData = await pingRes.json().catch(() => ({}));
+        const rawErrMsg = pingErrData.error?.message || '';
+
+        // Check if Google suggested a specific model in the error message
+        const match = rawErrMsg.match(/use\s+models\/([a-zA-Z0-9.-]+)/i);
+        if (match && match[1]) {
+          const suggestedModel = match[1];
+          // Retry with the suggested model directly
+          const retryUrl = `https://generativelanguage.googleapis.com/v1beta/models/${suggestedModel}:generateContent?key=${inputKey.trim()}`;
+          const retryRes = await fetch(retryUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: 'Ping' }] }]
+            })
+          });
+
+          if (retryRes.ok) {
+            setCurrentModel(suggestedModel);
+            onSelectModel(suggestedModel);
+            onSaveApiKey(inputKey.trim());
+            setTestResult({
+              success: true,
+              message: isEnglish
+                ? `Successfully connected & upgraded to Google's latest ${suggestedModel}!`
+                : `Kết nối thành công & đã tự động nâng cấp sang ${suggestedModel} mới nhất của Google!`
+            });
+            setTimeout(() => onClose(), 1500);
+            return;
+          }
+        }
+
+        // Try gemini-3.8-flash as fallback
+        const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${inputKey.trim()}`;
         const fallbackRes = await fetch(fallbackUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -140,23 +181,23 @@ export default function ApiKeyModal({
         });
 
         if (fallbackRes.ok) {
-          setCurrentModel(fallbackModel);
-          onSelectModel(fallbackModel);
+          setCurrentModel('gemini-3.8-flash');
+          onSelectModel('gemini-3.8-flash');
           onSaveApiKey(inputKey.trim());
           setTestResult({
             success: true,
-            message: isEnglish
-              ? `Connected successfully! Auto-selected active model: ${fallbackModel}`
-              : `Kết nối thành công! Đã tự động kích hoạt mô hình: ${fallbackModel}`
+            message: isEnglish 
+              ? `Connected successfully! Auto-selected active model: gemini-3.8-flash`
+              : `Kết nối thành công! Đã tự động kích hoạt: gemini-3.8-flash`
           });
           setTimeout(() => onClose(), 1500);
           return;
         }
 
-        const pingErrData = await pingRes.json().catch(() => ({}));
-        throw new Error(pingErrData.error?.message || `Model ${chosenModel} is currently not accessible.`);
+        throw new Error(rawErrMsg || `Model ${chosenModel} is currently not accessible.`);
       }
 
+      setCurrentModel(chosenModel);
       onSelectModel(chosenModel);
       onSaveApiKey(inputKey.trim());
       setTestResult({
@@ -204,8 +245,8 @@ export default function ApiKeyModal({
               </h2>
               <p className="text-xs text-amber-100">
                 {isEnglish 
-                  ? "Configure modern Gemini models (2.5 Flash, 2.5 Pro, 2.0 Flash)" 
-                  : "Hỗ trợ các mô hình hiện đại 2.5 Flash, 2.5 Pro và 2.0 Flash"}
+                  ? "Featuring Google's latest Gemini 3.8 Flash & 3.8 Pro" 
+                  : "Hỗ trợ các mô hình mới nhất Gemini 3.8 Flash & 3.8 Pro"}
               </p>
             </div>
           </div>
@@ -224,12 +265,12 @@ export default function ApiKeyModal({
           <div className="bg-amber-50 rounded-xl p-4 border border-amber-200/80 text-xs text-slate-700 space-y-2">
             <div className="flex items-center gap-2 font-bold text-amber-900">
               <Sparkles className="w-4 h-4 text-amber-700" />
-              <span>{isEnglish ? "100% Free Tier via Google AI Studio" : "Miễn Phí 100% Qua Google AI Studio"}</span>
+              <span>{isEnglish ? "Google AI Studio Free Tier" : "Gói Miễn Phí Tại Google AI Studio"}</span>
             </div>
             <p className="leading-relaxed">
               {isEnglish 
-                ? "Google AI Studio provides a free tier covering up to 1,500 daily requests for Gemini Flash models. (Gemini 1.5 has been sunsetted; this app uses modern Gemini 2.5 & 2.0 models)."
-                : "Google cung cấp gói miễn phí lên đến 1.500 yêu cầu / ngày cho các mô hình Gemini Flash. (Bản Gemini 1.5 đã cũ; hệ thống đã nâng cấp toàn bộ sang Gemini 2.5 và 2.0)."}
+                ? "Google has updated its latest models to Gemini 3.8 Flash. Enjoy the generous free tier up to 1,500 daily requests!"
+                : "Google đã nâng cấp mô hình mới nhất sang Gemini 3.8 Flash. Tận hưởng gói miễn phí lên tới 1.500 yêu cầu / ngày!"}
             </p>
             <a
               href="https://aistudio.google.com/app/apikey"
@@ -346,7 +387,7 @@ export default function ApiKeyModal({
                       type="text"
                       value={customModelInput}
                       onChange={(e) => setCustomModelInput(e.target.value)}
-                      placeholder="e.g. gemini-2.5-flash or gemini-2.5-pro"
+                      placeholder="e.g. gemini-3.8-flash or gemini-3.8-pro"
                       className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                   )}

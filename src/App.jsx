@@ -26,9 +26,13 @@ export default function App() {
     return localStorage.getItem('shepherd_lesson_length') || 'medium';
   });
 
-  // Selected Gemini Model (modern 2.5 / 2.0 models)
+  // Selected Gemini Model (defaults to latest gemini-3.8-flash)
   const [selectedModel, setSelectedModel] = useState(() => {
-    return localStorage.getItem('shepherd_gemini_model') || 'gemini-2.5-flash';
+    const saved = localStorage.getItem('shepherd_gemini_model');
+    if (!saved || saved === 'gemini-1.5-flash' || saved === 'gemini-2.5-flash') {
+      return 'gemini-3.8-flash';
+    }
+    return saved;
   });
 
   const [selectedPassageId, setSelectedPassageId] = useState('php-4-6-7');

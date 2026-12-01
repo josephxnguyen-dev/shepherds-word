@@ -24,7 +24,9 @@ export default function Navbar({
   const t = UI_STRINGS[mainLanguage === 'en' ? 'en' : 'vi'];
   const isEnglish = mainLanguage === 'en';
 
-  const formatModelLabel = (modelId) => {
+  const formatModelLabel = (modelId = '') => {
+    if (modelId.includes('3.8-pro')) return '3.8 Pro';
+    if (modelId.includes('3.8-flash')) return '3.8 Flash';
     if (modelId.includes('2.5-pro')) return '2.5 Pro';
     if (modelId.includes('2.5-flash')) return '2.5 Flash';
     if (modelId.includes('2.0-flash-lite')) return '2.0 Lite';
